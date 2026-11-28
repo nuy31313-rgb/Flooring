@@ -1,304 +1,214 @@
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Floor Care Scheduler Pro</title>
 <style>
-*{box-sizing:border-box}
-body{font-family:Arial;background:#edf2f6;color:#18354b;margin:0;padding:12px}
-header{background:#123c59;color:white;padding:20px;border-radius:12px}
-h1{font-size:24px;margin:0}
-section{background:white;padding:15px;margin:12px 0;border-radius:12px}
-input,select,textarea,button{font-size:16px;padding:10px;margin:5px 0;border:1px solid #bbc7d3;border-radius:7px}
-input,select,textarea{width:100%}
-button{background:#17694d;color:white;border:0}
-.red{background:#a32d38}
-.blue{background:#365775}
-.room{background:#eef3f7;padding:12px;margin:8px 0;border-radius:8px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-input[type=checkbox]{width:auto}
+#calendarGrid{
+display:grid;
+grid-template-columns:repeat(7,minmax(0,1fr));
+gap:3px;
+}
+.calDay{
+min-height:85px;
+background:#eef2f6;
+border:1px solid #ccd5df;
+border-radius:5px;
+padding:4px;
+font-size:11px;
+overflow-wrap:anywhere;
+}
+.calHead{
+text-align:center;
+font-size:11px;
+font-weight:bold;
+padding:5px 0;
+}
+.calRoom{
+background:#dceaff;
+color:#12477b;
+padding:4px 2px;
+margin-top:4px;
+border-radius:4px;
+}
+.calDone{
+background:#c8efd5;
+color:#17694d;
+}
+.calHoliday{
+background:#ffdada;
+}
+.calOff{
+background:#e1e1e1;
+}
+#calendarTitle{
+text-align:center;
+font-size:20px;
+}
 @media print{
-.controls,button{display:none!important}
-.room{break-inside:avoid}
+body.calendarPrint>*{
+display:none!important;
+}
+body.calendarPrint>#calendarPanel{
+display:block!important;
+}
+.calDay{min-height:100px}
 }
 </style>
-</head>
-<body>
-<header>
-<h1>Floor Care Scheduler Pro</h1>
-<p>Permanent Room Directory</p>
-</header>
-
-<section>
-Employee
-<input id="employee" placeholder="Employee name">
-Month
-<input type="month" id="month">
-<div class="controls">
-Rooms per day
-<input type="number" id="capacity" value="2" min="1" max="10">
-<p>Workdays</p>
-<div id="days"></div>
-Excluded dates and holidays
-<textarea id="excluded" placeholder="YYYY-MM-DD"></textarea>
-<button onclick="generate()">Generate Schedule</button>
-<button onclick="nextMonth()">Next Month</button>
-<button onclick="save()">Save Month</button>
-<button onclick="load()">Open Month</button>
-<button onclick="window.print()">Print / PDF</button>
-</div>
-</section>
-
-<section class="controls">
-<h2>Add Permanent Room</h2>
-<input id="building" placeholder="Building number">
-<input id="room" placeholder="Room number">
-<select id="type">
-<option>Exam room</option>
-<option>Restroom</option>
-<option>Office</option>
-<option>Reception</option>
-<option>Corridor</option>
-<option>Lounge</option>
-<option>Other</option>
-</select>
-<select id="work">
-<option>Top scrub and recoat</option>
-<option>Scrub</option>
-<option>Strip and wax</option>
-<option>Carpet cleaning</option>
-</select>
-<button onclick="add()">+ Save Room</button>
-<h3>Import Multiple Rooms</h3>
-<textarea id="bulk" rows="4" placeholder="Building,Room,Room Type"></textarea>
-<button onclick="importRooms()">Import Rooms</button>
-</section>
-
-<section class="controls">
-<h2 id="total">Saved Rooms</h2>
-<input id="search" placeholder="Search rooms" oninput="render()">
-<button onclick="selectAll(true)">Select All</button>
-<button class="blue" onclick="selectAll(false)">Clear Selection</button>
-<div id="directory"></div>
-</section>
-
-<section>
-<h2 id="summary">Monthly Schedule</h2>
-<div id="schedule"></div>
-Comments / QC
-<textarea id="notes" onchange="persist()"></textarea>
-</section>
 
 <script>
-const $=id=>document.getElementById(id);
-const pad=n=>String(n).padStart(2,'0');
-const date=new Date();
-$('month').value=date.getFullYear()+'-'+pad(date.getMonth()+1);
-let rooms=[],tasks=[],months={};
-let selected=new Set();
+const panel=document.createElement('section');
+panel.id='calendarPanel';
+panel.innerHTML=`
+<h2>Monthly Calendar</h2>
+<button onclick="calendarMove(-1)">Previous</button>
+<button onclick="calendarMove(1)">Next</button>
+<button onclick="printCalendar()">Print Calendar</button>
+<button onclick="toggleList()">List View</button>
+<h3 id="calendarTitle"></h3>
+<div id="calendarGrid"></div>
+<p>Blue: Scheduled</p>
+<p>Green: Completed</p>
+<p>Red: Excluded date or holiday</p>
+<p>Gray: Off day</p>
+<div id="dayDetails"></div>
+`;
+document.body.insertBefore(panel,$('month').closest('section').nextSibling);
 
-['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach((d,i)=>{
-$('days').innerHTML+=`<label style="margin:5px"><input type="checkbox" value="${i}" ${[2,3,4].includes(i)?'checked':''}>${d}</label>`;
+let calendarMonth=$('month').value;
+
+function calendarMove(n){
+let [y,m]=calendarMonth.split('-').map(Number);
+let d=new Date(y,m-1+n,1);
+calendarMonth=d.getFullYear()+'-'+pad(d.getMonth()+1);
+drawCalendar();
+}
+
+function calendarTasks(){
+return calendarMonth===$('month').value
+?tasks
+:(months[calendarMonth]?.tasks||[]);
+}
+
+function drawCalendar(){
+let [y,m]=calendarMonth.split('-').map(Number);
+if(!y||!m)return;
+$('calendarTitle').textContent=new Date(y,m-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
+let grid=$('calendarGrid');
+grid.replaceChildren();
+
+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach(day=>{
+let e=document.createElement('div');
+e.className='calHead';
+e.textContent=day;
+grid.append(e);
 });
 
-$('type').onchange=()=>{
-$('work').value=$('type').value==='Restroom'?'Scrub':'Top scrub and recoat';
-};
+let first=new Date(y,m-1,1).getDay();
+let last=new Date(y,m,0).getDate();
 
-function storeRoom(b,r,t,w){
-if(!r.trim())return;
-if(rooms.some(x=>x.b===b&&x.r===r))return;
-let id=Date.now().toString()+Math.random();
-rooms.push({id,b,r,t,w});
-selected.add(id);
+for(let i=0;i<first;i++){
+grid.append(document.createElement('div'));
 }
 
-function add(){
-if(!$('room').value.trim())return alert('Enter room number');
-storeRoom($('building').value,$('room').value.trim(),$('type').value,$('work').value);
-$('room').value='';
-persist();
-render();
+let current=calendarMonth===$('month').value;
+let settings=months[calendarMonth]||{};
+let excluded=(current?$('excluded').value:settings.excluded||'').split(/[\s,]+/);
+let workdays=current?[...document.querySelectorAll('#days input:checked')].map(e=>e.value):(settings.days||['2','3','4']);
+
+for(let d=1;d<=last;d++){
+let date=calendarMonth+'-'+pad(d);
+let box=document.createElement('div');
+box.className='calDay';
+box.textContent=d;
+
+if(!workdays.includes(String(new Date(y,m-1,d).getDay()))){
+box.classList.add('calOff');
 }
 
-function importRooms(){
-$('bulk').value.split(/\n/).forEach(line=>{
-let [b,r,t,w]=line.split(',').map(x=>x.trim());
-if(r)storeRoom(b,r,t||'Exam room',w||(t==='Restroom'?'Scrub':'Top scrub and recoat'));
+if(excluded.includes(date)){
+box.classList.add('calHoliday');
+}
+
+let jobs=calendarTasks().filter(r=>r.d===date);
+
+jobs.forEach(r=>{
+let item=document.createElement('div');
+item.className='calRoom'+(r.done?' calDone':'');
+item.textContent=r.r;
+box.append(item);
 });
-$('bulk').value='';
-persist();
-render();
+
+box.onclick=()=>showDay(date,jobs);
+grid.append(box);
+}
+$('dayDetails').replaceChildren();
 }
 
-function selectAll(v){
-selected=new Set(v?rooms.map(r=>r.id):[]);
-persist();
-render();
+function showDay(date,jobs){
+let details=$('dayDetails');
+details.replaceChildren();
+let title=document.createElement('h3');
+title.textContent=date;
+details.append(title);
+
+if(!jobs.length){
+details.append('No assignments');
+return;
 }
 
-function field(box,label,value,fn,type='text'){
-let l=document.createElement('div');
-l.textContent=label;
-let e=document.createElement('input');
-e.type=type;
-e.value=value||'';
-e.onchange=()=>{fn(e.value);persist()};
-box.append(l,e);
-}
-
-function button(box,label,fn){
-let b=document.createElement('button');
-b.textContent=label;
-b.onclick=fn;
-box.append(b);
-}
-
-function render(){
-$('total').textContent='Saved Rooms: '+rooms.length+' | Selected: '+selected.size;
-$('directory').replaceChildren();
-let q=$('search').value.toLowerCase();
-rooms.forEach(r=>{
-if(![r.b,r.r,r.t].join(' ').toLowerCase().includes(q))return;
+jobs.forEach(r=>{
 let box=document.createElement('div');
 box.className='room';
-let c=document.createElement('input');
-c.type='checkbox';
-c.checked=selected.has(r.id);
-c.onchange=()=>{
-if(c.checked)selected.add(r.id);
-else selected.delete(r.id);
-persist();render();
-};
-box.append(c,' '+r.b+' / '+r.r+' — '+r.t);
-button(box,'Edit',()=>{
-let b=prompt('Building',r.b);
-if(b===null)return;
-let n=prompt('Room number',r.r);
-if(!n)return;
-let t=prompt('Room type',r.t);
-if(t===null)return;
-let w=prompt('Floor care',r.w);
-if(w===null)return;
-Object.assign(r,{b,r:n,t,w});
-persist();render();
-});
-button(box,'Delete',()=>{
-if(confirm('Delete saved room?')){
-rooms=rooms.filter(x=>x.id!==r.id);
-selected.delete(r.id);
-persist();render();
-}
-});
-$('directory').append(box);
-});
+box.textContent='Building '+r.b+' | Room '+r.r+' | '+r.t+' | '+r.w+' | '+r.time;
+details.append(box);
 
-$('summary').textContent='Monthly Schedule: '+tasks.length+' | Completed: '+tasks.filter(r=>r.done).length;
-$('schedule').replaceChildren();
-tasks.forEach((r,i)=>{
-let box=document.createElement('div');
-box.className='room';
-let title=document.createElement('strong');
-title.textContent=r.b+' / '+r.r+' — '+r.t;
-box.append(title);
-field(box,'Work',r.w,v=>r.w=v);
-field(box,'Date',r.d,v=>r.d=v,'date');
-field(box,'Time',r.time,v=>r.time=v);
-let c=document.createElement('input');
-c.type='checkbox';
-c.checked=r.done;
-c.onchange=()=>{r.done=c.checked;persist();render()};
-box.append(c,' Completed ');
-button(box,'Remove Assignment',()=>{
-tasks.splice(i,1);
-persist();render();
-});
-$('schedule').append(box);
-});
-}
-
-function generate(){
-if(!selected.size)return alert('Select rooms first');
-if(tasks.length&&!confirm('Replace current schedule?'))return;
-let [y,m]=$('month').value.split('-').map(Number);
-if(!y||!m)return alert('Choose a month');
-let days=[...document.querySelectorAll('#days input:checked')].map(e=>+e.value);
-let excluded=$('excluded').value.split(/[\s,]+/);
-let cap=Math.max(1,Math.min(10,+$('capacity').value||2));
-let slots=[];
-for(let d=1;d<=new Date(y,m,0).getDate();d++){
-let s=y+'-'+pad(m)+'-'+pad(d);
-if(days.includes(new Date(y,m-1,d).getDay())&&!excluded.includes(s)){
-for(let j=0;j<cap;j++)slots.push([s,j===0?'18:00 to 20:30':j===1?'20:30 to 00:30':'']);
-}
-}
-tasks=rooms.filter(r=>selected.has(r.id)).map((r,i)=>({...r,d:slots[i]?.[0]||'',time:slots[i]?.[1]||'',done:false}));
-persist();render();
-if(tasks.length>slots.length)alert('Some rooms remain unscheduled');
-}
-
-function snapshot(){
-return {tasks,employee:$('employee').value,notes:$('notes').value,excluded:$('excluded').value,capacity:$('capacity').value,days:[...document.querySelectorAll('#days input:checked')].map(e=>e.value)};
-}
-
-function persist(){
-try{
-localStorage.setItem('floorPro',JSON.stringify({rooms,tasks,months,selected:[...selected],month:$('month').value,...snapshot()}));
-}catch(e){alert('Local storage unavailable')}
-}
-
-function save(){
-months[$('month').value]=JSON.parse(JSON.stringify(snapshot()));
+if(calendarMonth===$('month').value){
+let check=document.createElement('button');
+check.textContent=r.done?'Mark Pending':'Mark Completed';
+check.onclick=()=>{
+r.done=!r.done;
 persist();
-alert('Month saved');
-}
-
-function apply(s){
-tasks=s.tasks||[];
-$('employee').value=s.employee||'';
-$('notes').value=s.notes||'';
-$('excluded').value=s.excluded||'';
-$('capacity').value=s.capacity||2;
-document.querySelectorAll('#days input').forEach(e=>e.checked=(s.days||['2','3','4']).includes(e.value));
-}
-
-function load(){
-let key=$('month').value;
-if(!months[key]){
-let old=localStorage.getItem('floor-'+key);
-if(!old)return alert('No saved month');
-let s=JSON.parse(old);
-tasks=s.rows||[];
-tasks.forEach(r=>storeRoom(r.b,r.r,r.t,r.w));
-$('employee').value=s.employee||'';
-}else apply(JSON.parse(JSON.stringify(months[key])));
-persist();render();
-}
-
-function nextMonth(){
-months[$('month').value]=JSON.parse(JSON.stringify(snapshot()));
-let [y,m]=$('month').value.split('-').map(Number);
-let d=new Date(y,m,1);
-$('month').value=d.getFullYear()+'-'+pad(d.getMonth()+1);
-tasks=[];
-$('notes').value='';
-$('excluded').value='';
-persist();render();
-}
-
-try{
-let s=JSON.parse(localStorage.getItem('floorPro')||'null');
-if(s){
-rooms=s.rooms||[];
-months=s.months||{};
-selected=new Set(s.selected||[]);
-$('month').value=s.month||$('month').value;
-apply(s);
-}
-}catch(e){}
-document.querySelectorAll('#employee,#month,#capacity,#excluded,#days input').forEach(e=>e.addEventListener('change',persist));
 render();
+showDay(date,jobs);
+};
+box.append(check);
+
+let move=document.createElement('button');
+move.textContent='Reschedule';
+move.onclick=()=>{
+let next=prompt('New date YYYY-MM-DD',r.d);
+if(next&&next.startsWith(calendarMonth+'-')&&/^\d{4}-\d{2}-\d{2}$/.test(next)){
+let test=new Date(next+'T12:00:00');
+if(!isNaN(test)&&test.getDate()===Number(next.slice(-2))){
+r.d=next;
+persist();
+render();
+}
+}
+};
+box.append(move);
+}
+});
+}
+
+function toggleList(){
+let list=$('schedule').closest('section');
+list.hidden=!list.hidden;
+}
+
+function printCalendar(){
+document.body.classList.add('calendarPrint');
+window.print();
+document.body.classList.remove('calendarPrint');
+}
+
+const originalRender=render;
+render=function(){
+originalRender();
+calendarMonth=$('month').value;
+drawCalendar();
+};
+
+$('month').addEventListener('change',()=>{
+calendarMonth=$('month').value;
+drawCalendar();
+});
+
+drawCalendar();
 </script>
-</body>
-</html>
