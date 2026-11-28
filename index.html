@@ -1,30 +1,59 @@
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Floor Care Scheduler</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floor Care Scheduler Pro</title>
 <style>
-body{font-family:Arial;background:#eef2f5;padding:15px}
-h1{color:#123c59}
-input,select,button{padding:12px;margin:5px 0;font-size:16px;border-radius:6px;border:1px solid #aaa}
-input,select{width:94%}
+*{box-sizing:border-box}
+body{font-family:Arial;background:#edf2f6;color:#18354b;margin:0;padding:12px}
+header{background:#123c59;color:white;padding:20px;border-radius:12px}
+h1{font-size:24px;margin:0}
+section{background:white;padding:15px;margin:12px 0;border-radius:12px}
+input,select,textarea,button{font-size:16px;padding:10px;margin:5px 0;border:1px solid #bbc7d3;border-radius:7px}
+input,select,textarea{width:100%}
 button{background:#17694d;color:white;border:0}
-.room{background:white;padding:15px;margin:12px 0;border-radius:10px}
-@media print{button,.controls{display:none}}
+.red{background:#a32d38}
+.blue{background:#365775}
+.room{background:#eef3f7;padding:12px;margin:8px 0;border-radius:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+input[type=checkbox]{width:auto}
+@media print{
+.controls,button{display:none!important}
+.room{break-inside:avoid}
+}
 </style>
 </head>
 <body>
-<h1>Floor Care Scheduler</h1>
+<header>
+<h1>Floor Care Scheduler Pro</h1>
+<p>Permanent Room Directory</p>
+</header>
+
+<section>
 Employee
-<input id="employee">
+<input id="employee" placeholder="Employee name">
 Month
 <input type="month" id="month">
 <div class="controls">
-Building
-<input id="building">
-Room Number
-<input id="room">
-Room Type
+Rooms per day
+<input type="number" id="capacity" value="2" min="1" max="10">
+<p>Workdays</p>
+<div id="days"></div>
+Excluded dates and holidays
+<textarea id="excluded" placeholder="YYYY-MM-DD"></textarea>
+<button onclick="generate()">Generate Schedule</button>
+<button onclick="nextMonth()">Next Month</button>
+<button onclick="save()">Save Month</button>
+<button onclick="load()">Open Month</button>
+<button onclick="window.print()">Print / PDF</button>
+</div>
+</section>
+
+<section class="controls">
+<h2>Add Permanent Room</h2>
+<input id="building" placeholder="Building number">
+<input id="room" placeholder="Room number">
 <select id="type">
 <option>Exam room</option>
 <option>Restroom</option>
@@ -34,114 +63,241 @@ Room Type
 <option>Lounge</option>
 <option>Other</option>
 </select>
-Work
 <select id="work">
 <option>Top scrub and recoat</option>
 <option>Scrub</option>
 <option>Strip and wax</option>
 <option>Carpet cleaning</option>
 </select>
-<button onclick="add()">+ Add Room</button>
-<button onclick="generate()">Generate Schedule</button>
-<button onclick="save()">Save Month</button>
-<button onclick="load()">Open Month</button>
-<button onclick="window.print()">Print</button>
-<p>Excluded dates or holidays:</p>
-<input id="excluded" placeholder="2026-12-25">
-</div>
-<h2 id="count"></h2>
-<div id="list"></div>
+<button onclick="add()">+ Save Room</button>
+<h3>Import Multiple Rooms</h3>
+<textarea id="bulk" rows="4" placeholder="Building,Room,Room Type"></textarea>
+<button onclick="importRooms()">Import Rooms</button>
+</section>
+
+<section class="controls">
+<h2 id="total">Saved Rooms</h2>
+<input id="search" placeholder="Search rooms" oninput="render()">
+<button onclick="selectAll(true)">Select All</button>
+<button class="blue" onclick="selectAll(false)">Clear Selection</button>
+<div id="directory"></div>
+</section>
+
+<section>
+<h2 id="summary">Monthly Schedule</h2>
+<div id="schedule"></div>
+Comments / QC
+<textarea id="notes" onchange="persist()"></textarea>
+</section>
+
 <script>
 const $=id=>document.getElementById(id);
-let rows=[];
-$('month').value=new Date().toISOString().slice(0,7);
-function add(){
-if(!$('room').value)return alert('Enter room number');
-rows.push({
-b:$('building').value,
-r:$('room').value,
-t:$('type').value,
-w:$('type').value==='Restroom'?'Scrub':$('work').value,
-d:'',time:'',done:false
+const pad=n=>String(n).padStart(2,'0');
+const date=new Date();
+$('month').value=date.getFullYear()+'-'+pad(date.getMonth()+1);
+let rooms=[],tasks=[],months={};
+let selected=new Set();
+
+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach((d,i)=>{
+$('days').innerHTML+=`<label style="margin:5px"><input type="checkbox" value="${i}" ${[2,3,4].includes(i)?'checked':''}>${d}</label>`;
 });
+
+$('type').onchange=()=>{
+$('work').value=$('type').value==='Restroom'?'Scrub':'Top scrub and recoat';
+};
+
+function storeRoom(b,r,t,w){
+if(!r.trim())return;
+if(rooms.some(x=>x.b===b&&x.r===r))return;
+let id=Date.now().toString()+Math.random();
+rooms.push({id,b,r,t,w});
+selected.add(id);
+}
+
+function add(){
+if(!$('room').value.trim())return alert('Enter room number');
+storeRoom($('building').value,$('room').value.trim(),$('type').value,$('work').value);
 $('room').value='';
+persist();
 render();
 }
-function field(parent,label,value,change,type='text'){
+
+function importRooms(){
+$('bulk').value.split(/\n/).forEach(line=>{
+let [b,r,t,w]=line.split(',').map(x=>x.trim());
+if(r)storeRoom(b,r,t||'Exam room',w||(t==='Restroom'?'Scrub':'Top scrub and recoat'));
+});
+$('bulk').value='';
+persist();
+render();
+}
+
+function selectAll(v){
+selected=new Set(v?rooms.map(r=>r.id):[]);
+persist();
+render();
+}
+
+function field(box,label,value,fn,type='text'){
 let l=document.createElement('div');
 l.textContent=label;
 let e=document.createElement('input');
 e.type=type;
-e.value=value;
-e.onchange=()=>change(e.value);
-parent.append(l,e);
+e.value=value||'';
+e.onchange=()=>{fn(e.value);persist()};
+box.append(l,e);
 }
+
+function button(box,label,fn){
+let b=document.createElement('button');
+b.textContent=label;
+b.onclick=fn;
+box.append(b);
+}
+
 function render(){
-$('count').textContent=rows.length+' assignments';
-$('list').replaceChildren();
-rows.forEach((r,i)=>{
+$('total').textContent='Saved Rooms: '+rooms.length+' | Selected: '+selected.size;
+$('directory').replaceChildren();
+let q=$('search').value.toLowerCase();
+rooms.forEach(r=>{
+if(![r.b,r.r,r.t].join(' ').toLowerCase().includes(q))return;
 let box=document.createElement('div');
 box.className='room';
-field(box,'Building',r.b,v=>r.b=v);
-field(box,'Room',r.r,v=>r.r=v);
-field(box,'Room Type',r.t,v=>r.t=v);
+let c=document.createElement('input');
+c.type='checkbox';
+c.checked=selected.has(r.id);
+c.onchange=()=>{
+if(c.checked)selected.add(r.id);
+else selected.delete(r.id);
+persist();render();
+};
+box.append(c,' '+r.b+' / '+r.r+' — '+r.t);
+button(box,'Edit',()=>{
+let b=prompt('Building',r.b);
+if(b===null)return;
+let n=prompt('Room number',r.r);
+if(!n)return;
+let t=prompt('Room type',r.t);
+if(t===null)return;
+let w=prompt('Floor care',r.w);
+if(w===null)return;
+Object.assign(r,{b,r:n,t,w});
+persist();render();
+});
+button(box,'Delete',()=>{
+if(confirm('Delete saved room?')){
+rooms=rooms.filter(x=>x.id!==r.id);
+selected.delete(r.id);
+persist();render();
+}
+});
+$('directory').append(box);
+});
+
+$('summary').textContent='Monthly Schedule: '+tasks.length+' | Completed: '+tasks.filter(r=>r.done).length;
+$('schedule').replaceChildren();
+tasks.forEach((r,i)=>{
+let box=document.createElement('div');
+box.className='room';
+let title=document.createElement('strong');
+title.textContent=r.b+' / '+r.r+' — '+r.t;
+box.append(title);
 field(box,'Work',r.w,v=>r.w=v);
 field(box,'Date',r.d,v=>r.d=v,'date');
 field(box,'Time',r.time,v=>r.time=v);
-let check=document.createElement('input');
-check.type='checkbox';
-check.style.width='auto';
-check.checked=r.done;
-check.onchange=()=>r.done=check.checked;
-box.append(check,' Completed ');
-let del=document.createElement('button');
-del.textContent='Delete Room';
-del.onclick=()=>{
-if(confirm('Delete room?')){
-rows.splice(i,1);
-render();
-}
-};
-box.append(del);
-$('list').append(box);
+let c=document.createElement('input');
+c.type='checkbox';
+c.checked=r.done;
+c.onchange=()=>{r.done=c.checked;persist();render()};
+box.append(c,' Completed ');
+button(box,'Remove Assignment',()=>{
+tasks.splice(i,1);
+persist();render();
+});
+$('schedule').append(box);
 });
 }
+
 function generate(){
+if(!selected.size)return alert('Select rooms first');
+if(tasks.length&&!confirm('Replace current schedule?'))return;
 let [y,m]=$('month').value.split('-').map(Number);
-let slots=[];
+if(!y||!m)return alert('Choose a month');
+let days=[...document.querySelectorAll('#days input:checked')].map(e=>+e.value);
 let excluded=$('excluded').value.split(/[\s,]+/);
+let cap=Math.max(1,Math.min(10,+$('capacity').value||2));
+let slots=[];
 for(let d=1;d<=new Date(y,m,0).getDate();d++){
-let day=new Date(y,m-1,d).getDay();
-let date=y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-if([2,3,4].includes(day)&&!excluded.includes(date)){
-slots.push([date,'18:00 to 20:30']);
-slots.push([date,'20:30 to 00:30']);
+let s=y+'-'+pad(m)+'-'+pad(d);
+if(days.includes(new Date(y,m-1,d).getDay())&&!excluded.includes(s)){
+for(let j=0;j<cap;j++)slots.push([s,j===0?'18:00 to 20:30':j===1?'20:30 to 00:30':'']);
 }
 }
-rows.forEach((r,i)=>{
-r.d=slots[i]?.[0]||'';
-r.time=slots[i]?.[1]||'';
-r.done=false;
-});
-render();
-if(rows.length>slots.length)alert('Some rooms remain unscheduled.');
+tasks=rooms.filter(r=>selected.has(r.id)).map((r,i)=>({...r,d:slots[i]?.[0]||'',time:slots[i]?.[1]||'',done:false}));
+persist();render();
+if(tasks.length>slots.length)alert('Some rooms remain unscheduled');
 }
+
+function snapshot(){
+return {tasks,employee:$('employee').value,notes:$('notes').value,excluded:$('excluded').value,capacity:$('capacity').value,days:[...document.querySelectorAll('#days input:checked')].map(e=>e.value)};
+}
+
+function persist(){
+try{
+localStorage.setItem('floorPro',JSON.stringify({rooms,tasks,months,selected:[...selected],month:$('month').value,...snapshot()}));
+}catch(e){alert('Local storage unavailable')}
+}
+
 function save(){
-localStorage.setItem('floor-'+$('month').value,JSON.stringify({
-rows,employee:$('employee').value,
-excluded:$('excluded').value
-}));
+months[$('month').value]=JSON.parse(JSON.stringify(snapshot()));
+persist();
 alert('Month saved');
 }
-function load(){
-let data=localStorage.getItem('floor-'+$('month').value);
-if(!data)return alert('No saved schedule for this month');
-let s=JSON.parse(data);
-rows=s.rows;
-$('employee').value=s.employee;
+
+function apply(s){
+tasks=s.tasks||[];
+$('employee').value=s.employee||'';
+$('notes').value=s.notes||'';
 $('excluded').value=s.excluded||'';
-render();
+$('capacity').value=s.capacity||2;
+document.querySelectorAll('#days input').forEach(e=>e.checked=(s.days||['2','3','4']).includes(e.value));
 }
+
+function load(){
+let key=$('month').value;
+if(!months[key]){
+let old=localStorage.getItem('floor-'+key);
+if(!old)return alert('No saved month');
+let s=JSON.parse(old);
+tasks=s.rows||[];
+tasks.forEach(r=>storeRoom(r.b,r.r,r.t,r.w));
+$('employee').value=s.employee||'';
+}else apply(JSON.parse(JSON.stringify(months[key])));
+persist();render();
+}
+
+function nextMonth(){
+months[$('month').value]=JSON.parse(JSON.stringify(snapshot()));
+let [y,m]=$('month').value.split('-').map(Number);
+let d=new Date(y,m,1);
+$('month').value=d.getFullYear()+'-'+pad(d.getMonth()+1);
+tasks=[];
+$('notes').value='';
+$('excluded').value='';
+persist();render();
+}
+
+try{
+let s=JSON.parse(localStorage.getItem('floorPro')||'null');
+if(s){
+rooms=s.rooms||[];
+months=s.months||{};
+selected=new Set(s.selected||[]);
+$('month').value=s.month||$('month').value;
+apply(s);
+}
+}catch(e){}
+document.querySelectorAll('#employee,#month,#capacity,#excluded,#days input').forEach(e=>e.addEventListener('change',persist));
 render();
 </script>
 </body>
