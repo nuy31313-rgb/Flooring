@@ -558,3 +558,146 @@ window.print();
 document.body.classList.remove('sheetPrint');
 }
 </script>
+
+<script>
+const manualPanel=document.createElement('section');
+
+manualPanel.className='controls';
+
+manualPanel.innerHTML=`
+<h2>Schedule a Room</h2>
+
+<label>Choose Saved Room</label>
+<select id="manualRoom"></select>
+
+<label>Room Type</label>
+<input id="manualType" readonly>
+
+<label>Work To Be Done</label>
+<select id="manualWork">
+<option>Top scrub and recoat</option>
+<option>Scrub</option>
+<option>Strip and wax</option>
+<option>Carpet cleaning</option>
+</select>
+
+<label>Projected Date</label>
+<input type="date" id="manualDate">
+
+<label>Start Time</label>
+<input type="time" id="manualStart" value="18:00">
+
+<label>End Time</label>
+<input type="time" id="manualEnd" value="20:30">
+
+<button style="width:100%" onclick="addManualJob()">
++ Add Room to Schedule
+</button>
+
+<p id="manualStatus"></p>
+`;
+
+document.querySelector('header').after(manualPanel);
+
+function refreshManualRooms(){
+let menu=$('manualRoom');
+let previous=menu.value;
+menu.replaceChildren();
+
+let placeholder=new Option(
+'Choose a saved room',''
+);
+menu.add(placeholder);
+
+[...rooms].sort((a,b)=>
+a.r.localeCompare(b.r,undefined,{numeric:true})
+).forEach(r=>{
+menu.add(new Option(
+r.r+' | '+r.t,r.id
+));
+});
+
+menu.value=previous;
+fillManualRoom();
+}
+
+function fillManualRoom(){
+let r=rooms.find(x=>x.id===$('manualRoom').value);
+
+$('manualType').value=r?r.t:'';
+
+if(r){
+$('manualWork').value=r.w;
+}
+}
+
+$('manualRoom').onchange=fillManualRoom;
+
+$('manualDate').value=$('month').value+'-01';
+
+function addManualJob(){
+let r=rooms.find(x=>x.id===$('manualRoom').value);
+
+if(!r){
+alert('Choose a saved room first');
+return;
+}
+
+let date=$('manualDate').value;
+let start=$('manualStart').value;
+let end=$('manualEnd').value;
+let work=$('manualWork').value;
+
+if(!date||!start||!end){
+alert('Choose date and time');
+return;
+}
+
+if(date.slice(0,7)!==activeMonth){
+changeMonth(date.slice(0,7));
+}
+
+let time=start+' to '+end;
+
+if(tasks.some(x=>
+x.id===r.id&&x.d===date&&x.time===time
+)){
+alert('Room already scheduled for this time');
+return;
+}
+
+tasks.push({
+...r,
+w:work,
+d:date,
+time:time,
+done:false
+});
+
+persist();
+render();
+
+$('manualStatus').textContent=
+r.r+' successfully added to schedule';
+
+if(typeof showProjectSheet==='function'){
+let sheet=document.getElementById('projectSheet');
+if(sheet&&!sheet.hidden){
+showProjectSheet();
+}
+}
+}
+
+const previousRender=render;
+
+render=function(){
+previousRender();
+refreshManualRooms();
+
+if(!$('manualDate').value.startsWith(activeMonth)){
+$('manualDate').value=activeMonth+'-01';
+}
+};
+
+refreshManualRooms();
+</script>
