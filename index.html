@@ -388,3 +388,173 @@ render();
 </script>
 </body>
 </html>
+<style>
+#projectSheet{
+background:white;
+color:black;
+padding:10px;
+margin-top:15px;
+font-family:Arial,sans-serif;
+overflow-x:auto;
+}
+#projectSheet table{
+width:100%;
+border-collapse:collapse;
+font-size:12px;
+}
+#projectSheet th,#projectSheet td{
+border:1px solid black;
+padding:5px;
+text-align:left;
+}
+#projectSheet th{
+background:#eeeeee;
+}
+#projectSheet h3{
+text-align:center;
+margin:8px 0;
+}
+#projectSheet .example{
+color:#a52a2a;
+font-weight:bold;
+}
+@media print{
+@page{size:letter landscape;margin:0.35in}
+body.sheetPrint>*{
+display:none!important;
+}
+body.sheetPrint>#projectSheet{
+display:block!important;
+margin:0;
+padding:0;
+overflow:visible;
+}
+#projectSheet table{
+font-size:10pt;
+}
+#projectSheet td,#projectSheet th{
+padding:3px;
+}
+#projectSheet tr{
+break-inside:avoid;
+}
+#projectSheet thead{
+display:table-header-group;
+}
+}
+</style>
+
+<script>
+const sheetButton=document.createElement('button');
+sheetButton.textContent='Project Sheet / Print PDF';
+sheetButton.style.width='100%';
+sheetButton.style.background='#123c59';
+sheetButton.onclick=showProjectSheet;
+document.body.insertBefore(
+sheetButton,
+document.querySelector('header').nextSibling
+);
+
+const sheet=document.createElement('section');
+sheet.id='projectSheet';
+sheet.hidden=true;
+document.body.append(sheet);
+
+function sheetEscape(v){
+return String(v??'').replace(/[&<>"']/g,c=>({
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
+}[c]));
+}
+
+function sheetDate(v){
+if(!v)return '';
+let [y,m,d]=v.split('-');
+return Number(m)+'/'+Number(d)+'/'+y.slice(-2);
+}
+
+function sheetTime(v){
+return String(v||'').replace(/:/g,'')
+.replace(/\s*to\s*/gi,'-')
+.replace(/\s+/g,'');
+}
+
+function showProjectSheet(){
+let [y,m]=$('month').value.split('-').map(Number);
+let monthName=new Date(y,m-1,1)
+.toLocaleDateString('en-US',{
+month:'long',year:'numeric'
+});
+
+let list=[...tasks].sort((a,b)=>
+(a.d||'9999').localeCompare(b.d||'9999')
+||String(a.time).localeCompare(String(b.time))
+);
+
+let html=`
+<h3>WINN Projected Floor Care ${monthName}</h3>
+<h3>${sheetEscape($('employee').value.toUpperCase())}</h3>
+<table>
+<thead>
+<tr>
+<th>Bldg.</th>
+<th>Room Number</th>
+<th>Room Type</th>
+<th>Work To Be Done</th>
+<th>Projected Date</th>
+<th>Time</th>
+</tr>
+<tr class="example">
+<td>302</td>
+<td>EXAMPLE<br>DG1234</td>
+<td>EXAM ROOM /<br>CORRIDOR ETC.</td>
+<td>STRIP &amp; WAX, SCRUB<br>TOP SCRUB + RECOAT,<br>CARPET CLEANING</td>
+<td>1/1/2026</td>
+<td>1800-2030</td>
+</tr>
+</thead>
+<tbody>`;
+
+list.forEach(r=>{
+let work=r.w==='Top scrub and recoat'
+?'TS / Recoat':r.w;
+
+html+=`<tr>
+<td>${sheetEscape(r.b)}</td>
+<td>${sheetEscape(r.r)}</td>
+<td>${sheetEscape(r.t)}</td>
+<td>${sheetEscape(work)}</td>
+<td>${sheetDate(r.d)}</td>
+<td>${sheetEscape(sheetTime(r.time))}</td>
+</tr>`;
+});
+
+for(let i=list.length;i<25;i++){
+html+='<tr>'+('<td>&nbsp;</td>'.repeat(6))+'</tr>';
+}
+
+html+=`</tbody></table>
+<p><b>Comments:</b>
+${sheetEscape($('notes').value)}</p>
+<div style="font-size:11px">
+* Indicates these areas were added to the Project List during the month.<br>
+# These uncompleted areas were moved to next month's Project List.<br>
+QC - Indicates findings during Quality Inspection.
+</div>
+<button onclick="printProjectSheet()">Print / Save PDF</button>
+<button onclick="document.getElementById('projectSheet').hidden=true">Close Sheet</button>`;
+
+sheet.innerHTML=html;
+sheet.hidden=false;
+sheet.scrollIntoView({behavior:'smooth'});
+}
+
+function printProjectSheet(){
+document.body.classList.add('sheetPrint');
+window.print();
+document.body.classList.remove('sheetPrint');
+}
+</script>
